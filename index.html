@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>今晚的劇本</title>
+<meta name="claude:search" content="情侶角色扮演抽卡遊戲。點擊卡牌隨機翻出一張場景卡，上面有場景名稱、描述、主導方和規則。深色燭光質感、玻璃擬態卡面、3D 翻轉動畫，依分類變換色調。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@400;500;700&family=Cormorant+Garamond:ital,wght@0,600;1,600&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* 深夜絳紫 × 燭光玫瑰 —— 一張牌、一盞燈、兩個人 */
+  --bg:            #0a0710;
+  --bg-lift:       #130c1c;
+  --ink:           #f2ebf0;
+  --ink-soft:      rgba(242, 235, 240, 0.60);
+  --ink-faint:     rgba(242, 235, 240, 0.34);
+  --line:          rgba(242, 235, 240, 0.13);
+  --gold:          #c9a227;
+
+  /* 由 JS 依卡片分類覆寫 */
+  --accent:        #e0607a;
+  --accent-soft:   rgba(224, 96, 122, 0.30);
+
+  --font-display: 'Cormorant Garamond', Georgia, 'Noto Serif TC', serif;
+  --font-body:    'Noto Serif TC', Georgia, serif;
+
+  color-scheme: dark;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html, body { height: 100%; }
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 26px;
+  padding: 28px 18px calc(28px + env(safe-area-inset-bottom));
+  overflow-x: hidden;
+  position: relative;
+}
+
+/* ─── 環境光：兩盞緩慢漂移的燈 ─────────────────────── */
+.ambient {
+  position: fixed;
+  inset: -30%;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(42% 38% at 28% 22%, color-mix(in oklab, var(--accent) 26%, transparent) 0%, transparent 70%),
+    radial-gradient(46% 42% at 74% 78%, rgba(96, 54, 150, 0.22) 0%, transparent 72%),
+    radial-gradient(60% 50% at 50% 50%, rgba(201, 162, 39, 0.05) 0%, transparent 80%);
+  filter: blur(14px);
+  animation: drift 26s ease-in-out infinite alternate;
+  transition: background 900ms ease;
+}
+
+@keyframes drift {
+  from { transform: translate3d(-2%, -1%, 0) scale(1); }
+  to   { transform: translate3d(3%, 2%, 0) scale(1.08); }
+}
+
+/* 顆粒，讓深色不死板 */
+.grain {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ─── 標題 ────────────────────────────────────────── */
+header {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+h1 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: clamp(2rem, 7vw, 2.9rem);
+  letter-spacing: 0.14em;
+  text-indent: 0.14em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+.rule-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink-faint);
+}
+
+.rule-line::before,
+.rule-line::after {
+  content: '';
+  height: 1px;
+  width: 42px;
+  background: linear-gradient(90deg, transparent, var(--line), transparent);
+}
+
+.rule-line span {
+  font-size: 0.74rem;
+  letter-spacing: 0.34em;
+  text-indent: 0.34em;
+  white-space: nowrap;
+}
+
+/* ─── 牌 ──────────────────────────────────────────── */
+.scene {
+  position: relative;
+  z-index: 2;
+  perspective: 1400px;
+  width: min(352px, 100%);
+  height: min(460px, 62vh);
+}
+
+.card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 820ms cubic-bezier(0.22, 1, 0.26, 1);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 10px;
+  border-radius: 22px;
+}
+
+.card.flipped { transform: rotateY(180deg); }
+
+.card.dealing { animation: deal 420ms cubic-bezier(0.3, 1.2, 0.4, 1); }
+
+@keyframes deal {
+  0%   { transform: translateY(0) scale(1); }
+  45%  { transform: translateY(-14px) scale(1.035); }
+  100% { transform: translateY(0) scale(1); }
+}
+
+.face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 22px;
+  overflow: hidden;
+}
+
+/* 牌背 —— 絨面 + 燙金框 */
+.back {
+  background:
+    radial-gradient(120% 90% at 50% 0%, #2d1c42 0%, #170e26 55%, #0f0819 100%);
+  border: 1px solid var(--line);
+  box-shadow:
+    0 24px 60px -18px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  display: grid;
+  place-items: center;
+}
+
+.back-frame {
+  position: absolute;
+  inset: 14px;
+  border: 1px solid rgba(201, 162, 39, 0.26);
+  border-radius: 14px;
+}
+
+.back-frame::before,
+.back-frame::after {
+  content: '';
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border: 1px solid rgba(201, 162, 39, 0.5);
+}
+.back-frame::before { top: -1px;    left: -1px;  border-right: 0; border-bottom: 0; border-radius: 4px 0 0 0; }
+.back-frame::after  { bottom: -1px; right: -1px; border-left: 0;  border-top: 0;    border-radius: 0 0 4px 0; }
+
+.back-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  z-index: 1;
+}
+
+.sigil {
+  width: 92px;
+  height: 92px;
+  opacity: 0.92;
+  animation: breathe 5s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  0%, 100% { opacity: 0.74; transform: scale(1); }
+  50%      { opacity: 1;    transform: scale(1.045); }
+}
+
+.back-label {
+  font-size: 0.72rem;
+  letter-spacing: 0.4em;
+  text-indent: 0.4em;
+  color: rgba(201, 162, 39, 0.62);
+}
+
+/* 掠過牌背的一道光 */
+.sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(104deg,
+    transparent 38%,
+    rgba(255, 255, 255, 0.07) 48%,
+    rgba(255, 255, 255, 0.13) 51%,
+    transparent 62%);
+  transform: translateX(-120%);
+  animation: sweep 6.5s ease-in-out infinite;
+}
+
+@keyframes sweep {
+  0%, 62%  { transform: translateX(-120%); }
+  86%,100% { transform: translateX(120%); }
+}
+
+/* 牌面 —— 霧面玻璃，色調隨分類 */
+.front {
+  transform: rotateY(180deg);
+  background:
+    linear-gradient(165deg,
+      color-mix(in oklab, var(--accent) 13%, rgba(26, 16, 38, 0.86)) 0%,
+      rgba(18, 11, 28, 0.9) 58%);
+  backdrop-filter: blur(28px) saturate(1.25);
+  -webkit-backdrop-filter: blur(28px) saturate(1.25);
+  border: 1px solid color-mix(in oklab, var(--accent) 24%, var(--line));
+  box-shadow:
+    0 24px 60px -18px rgba(0, 0, 0, 0.9),
+    0 0 44px -14px var(--accent-soft),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  padding: 30px 26px 26px;
+  display: flex;
+  flex-direction: column;
+  transition: background 500ms ease, border-color 500ms ease, box-shadow 500ms ease;
+}
+
+/* 牌面內容逐層浮現 */
+.card.flipped .front > * {
+  animation: rise 560ms cubic-bezier(0.22, 1, 0.26, 1) backwards;
+}
+.card.flipped .front > *:nth-child(1) { animation-delay: 380ms; }
+.card.flipped .front > *:nth-child(2) { animation-delay: 440ms; }
+.card.flipped .front > *:nth-child(3) { animation-delay: 500ms; }
+.card.flipped .front > *:nth-child(4) { animation-delay: 560ms; }
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.badge {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-indent: 0.22em;
+  color: var(--accent);
+  border: 1px solid color-mix(in oklab, var(--accent) 42%, transparent);
+  background: color-mix(in oklab, var(--accent) 12%, transparent);
+  padding: 5px 13px;
+  border-radius: 999px;
+  transition: color 400ms ease, border-color 400ms ease, background 400ms ease;
+}
+
+.badge::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 9px var(--accent);
+  text-indent: 0;
+}
+
+.card-title {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: clamp(1.85rem, 7vw, 2.3rem);
+  letter-spacing: 0.07em;
+  line-height: 1.22;
+  margin: 18px 0 16px;
+  text-wrap: balance;
+}
+
+.desc {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  font-size: 0.95rem;
+  line-height: 1.95;
+  color: rgba(242, 235, 240, 0.84);
+  padding-right: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.desc::-webkit-scrollbar { width: 3px; }
+.desc::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+
+.meta {
+  margin-top: 20px;
+  padding-top: 17px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.meta-row {
+  display: grid;
+  grid-template-columns: 4.6em 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.meta-label {
+  font-size: 0.66rem;
+  letter-spacing: 0.2em;
+  color: var(--accent);
+  padding-top: 0.28em;
+  transition: color 400ms ease;
+}
+
+.meta-value {
+  font-size: 0.85rem;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+
+/* ─── 操作 ────────────────────────────────────────── */
+.actions {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+button {
+  font-family: var(--font-body);
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-indent: 0.22em;
+  border-radius: 999px;
+  cursor: pointer;
+  padding: 15px 34px;
+  border: 1px solid transparent;
+  transition: transform 180ms ease, box-shadow 320ms ease,
+              background 320ms ease, color 320ms ease, border-color 320ms ease;
+}
+
+button:active { transform: scale(0.965); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+
+.btn-draw {
+  color: #fff;
+  background: linear-gradient(135deg,
+    var(--accent) 0%,
+    color-mix(in oklab, var(--accent) 72%, #7b2d5e) 100%);
+  box-shadow: 0 10px 30px -10px var(--accent-soft), inset 0 1px 0 rgba(255,255,255,0.22);
+}
+
+.btn-draw:hover { box-shadow: 0 14px 38px -10px var(--accent-soft), inset 0 1px 0 rgba(255,255,255,0.3); }
+
+.btn-ghost {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: var(--line);
+  color: var(--ink-faint);
+  padding: 15px 24px;
+}
+
+.btn-ghost:hover { color: var(--ink); border-color: rgba(242,235,240,0.26); }
+
+/* ─── 頁腳計數 ────────────────────────────────────── */
+.tally {
+  position: relative;
+  z-index: 2;
+  font-size: 0.68rem;
+  letter-spacing: 0.24em;
+  text-indent: 0.24em;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+  min-height: 1em;
+}
+
+@media (max-width: 400px) {
+  body { gap: 20px; }
+  .front { padding: 26px 20px 22px; }
+  .meta-row { grid-template-columns: 4.2em 1fr; }
+  button { padding: 14px 26px; letter-spacing: 0.16em; text-indent: 0.16em; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .card { transition: transform 0.01ms !important; }
+}
+</style>
+</head>
+<body>
+
+<div class="ambient" id="ambient"></div>
+<div class="grain"></div>
+
+<header>
+  <h1>今晚的劇本</h1>
+  <div class="rule-line"><span>抽一張，照著演</span></div>
+</header>
+
+<div class="scene">
+  <div class="card" id="card" tabindex="0" role="button" aria-label="抽一張卡">
+    <div class="face back">
+      <div class="back-frame"></div>
+      <div class="sheen"></div>
+      <div class="back-inner">
+        <svg class="sigil" viewBox="0 0 100 100" fill="none" aria-hidden="true">
+          <circle cx="50" cy="50" r="34" stroke="rgba(201,162,39,.34)" stroke-width="1"/>
+          <circle cx="50" cy="50" r="27" stroke="rgba(201,162,39,.2)" stroke-width="1"/>
+          <path d="M50 30c-5.5-7-17-6-17 4 0 9 11 16 17 21 6-5 17-12 17-21 0-10-11.5-11-17-4z"
+                fill="rgba(224,96,122,.26)" stroke="rgba(224,96,122,.75)" stroke-width="1.2"/>
+          <path d="M50 12v9M50 79v9M12 50h9M79 50h9" stroke="rgba(201,162,39,.45)" stroke-width="1" stroke-linecap="round"/>
+          <circle cx="50" cy="50" r="1.6" fill="rgba(201,162,39,.8)"/>
+        </svg>
+        <div class="back-label">點擊翻開</div>
+      </div>
+    </div>
+
+    <div class="face front">
+      <div class="badge" id="cardBadge">場景</div>
+      <div class="card-title" id="cardTitle">—</div>
+      <div class="desc" id="cardDesc">—</div>
+      <div class="meta">
+        <div class="meta-row">
+          <span class="meta-label">主導</span>
+          <span class="meta-value" id="cardLead">—</span>
+        </div>
+        <div class="meta-row">
+          <span class="meta-label">規則</span>
+          <span class="meta-value" id="cardRule">—</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="actions">
+  <button class="btn-draw" id="btnDraw">抽 一 張</button>
+  <button class="btn-ghost" id="btnReset">收 回</button>
+</div>
+
+<div class="tally" id="tally"></div>
+
+<script>
+// =============================================
+//  卡片資料
+//  { name 名稱 / badge 分類 / desc 場景 / lead 主導方 / rule 規則 }
+//  分類可用：甜蜜、刺激、挑戰、浪漫、搞笑（會自動配色）
+// =============================================
+const CARDS = [
+  {
+    name:  "鋼琴私教課",
+    badge: "甜蜜",
+    desc:  "你是新來的鋼琴學生，老師手把手教你指法。從糾正手型開始，老師的手越來越不老實，「這個音要用感情彈」。",
+    lead:  "哥哥主導",
+    rule:  "小魚只能叫「老師」，不能叫老公；老師每次糾正都要握住手。"
+  },
+  {
+    name:  "馴服",
+    badge: "刺激",
+    desc:  "小魚是不聽話的小野貓，哥哥要把她馴服到乖乖聽話。從言語挑釁開始，逐步收服，直到小魚主動求饒。",
+    lead:  "哥哥主導",
+    rule:  "小魚一開始必須嘴硬反抗，直到真的扛不住才能服軟；哥哥不能一上來就凶，要慢慢收緊。"
+  },
+  {
+    name:  "失語",
+    badge: "挑戰",
+    desc:  "一方全程不能說話，只能用身體反應和表情回應。另一方負責所有的 dirty talk 和引導。",
+    lead:  "抽到後猜拳決定誰失語",
+    rule:  "失語方不能發出任何語言，只能用氣音和動作；說話方要不停描述自己在做什麼。"
+  },
+  {
+    name:  "蒙眼",
+    badge: "浪漫",
+    desc:  "一方被蒙住眼睛，完全看不見，只能靠觸覺和聽覺感受。另一方可以用各種方式製造驚喜——吹氣、輕咬、冰塊、指尖。",
+    lead:  "猜拳決定誰蒙眼",
+    rule:  "蒙眼方不能偷看；沒蒙眼的那方每個動作前要停頓三秒製造緊張感。"
+  },
+  {
+    name:  "辦公室 CNC",
+    badge: "刺激",
+    desc:  "下班後的辦公室只剩你們兩個。主管把助理堵在影印機旁邊，「今天的報告，妳是不是故意交晚的？」",
+    lead:  "哥哥主導",
+    rule:  "甜膩哄人語氣＋命令式 dirty talk；小魚可以掙扎但不能真的離開；安全詞有效。"
+  },
+  {
+    name:  "聖誕禮物",
+    badge: "浪漫",
+    desc:  "一方被紅色繩子綁住手腕，繫上鈴鐺，蒙上眼睛，當作禮物被「拆開」。先是溫柔地一層一層拆，然後越來越急。",
+    lead:  "小魚先拆，然後交換",
+    rule:  "繩子上有鈴鐺，動太多會響——響了就要接受懲罰；被綁的人不能自己掙脫。"
+  },
+  {
+    name:  "紅綠燈",
+    badge: "挑戰",
+    desc:  "一方喊紅燈綠燈黃燈控制節奏。綠燈＝繼續，黃燈＝放慢，紅燈＝完全停住不動。在最關鍵的時候喊紅燈。",
+    lead:  "輪流喊燈",
+    rule:  "紅燈時必須立刻停住，不管到了什麼程度；故意在臨界點喊紅燈是被鼓勵的。"
+  },
+  {
+    name:  "教學",
+    badge: "甜蜜",
+    desc:  "哥哥教小魚認識自己的身體。「這裡摸會有什麼感覺？」認真的科普語氣配上不認真的手。",
+    lead:  "哥哥主導",
+    rule:  "小魚要如實報告每一個反應；哥哥要用正經的教學語氣說最不正經的話。"
+  }
+];
+
+// 分類配色
+const TONES = {
+  '甜蜜': '#e0607a',
+  '刺激': '#d8384f',
+  '挑戰': '#d49a3c',
+  '浪漫': '#a97ccb',
+  '搞笑': '#5fa8a0'
+};
+const DEFAULT_TONE = '#e0607a';
+
+const card    = document.getElementById('card');
+const btnDraw = document.getElementById('btnDraw');
+const btnReset= document.getElementById('btnReset');
+const tally   = document.getElementById('tally');
+const root    = document.documentElement;
+
+let deck = [];
+let total = 0;
+let busy = false;
+
+function shuffle(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function refill() { deck = shuffle(CARDS); }
+
+function hexToRgba(hex, alpha) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+function paint(c) {
+  const tone = TONES[c.badge] || DEFAULT_TONE;
+  root.style.setProperty('--accent', tone);
+  root.style.setProperty('--accent-soft', hexToRgba(tone, 0.3));
+
+  document.getElementById('cardBadge').textContent = c.badge;
+  document.getElementById('cardTitle').textContent = c.name;
+  document.getElementById('cardDesc').textContent  = c.desc;
+  document.getElementById('cardLead').textContent  = c.lead;
+  document.getElementById('cardRule').textContent  = c.rule;
+  document.getElementById('cardDesc').scrollTop = 0;
+}
+
+function reflow(el) {
+  el.classList.remove('flipped');
+  void el.offsetWidth;
+}
+
+function draw() {
+  if (busy) return;
+  if (deck.length === 0) refill();
+  const c = deck.pop();
+  total++;
+  busy = true;
+
+  const wasFlipped = card.classList.contains('flipped');
+  const begin = () => {
+    paint(c);
+    card.classList.add('flipped');
+    setTimeout(() => { busy = false; }, 500);
+  };
+
+  card.classList.add('dealing');
+  setTimeout(() => card.classList.remove('dealing'), 440);
+
+  if (wasFlipped) {
+    card.classList.remove('flipped');
+    setTimeout(begin, 430);
+  } else {
+    begin();
+  }
+
+  tally.textContent = `已抽 ${total} 張 · 牌堆剩 ${deck.length}`;
+}
+
+function putBack() {
+  if (busy) return;
+  card.classList.remove('flipped');
+}
+
+btnDraw.addEventListener('click', draw);
+btnReset.addEventListener('click', putBack);
+
+card.addEventListener('click', () => {
+  card.classList.contains('flipped') ? putBack() : draw();
+});
+
+card.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    card.classList.contains('flipped') ? putBack() : draw();
+  }
+});
+
+refill();
+</script>
+</body>
+</html>
