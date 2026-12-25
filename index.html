@@ -141,7 +141,9 @@ h1 {
 }
 .card:focus-visible { outline: 2px solid var(--accent); outline-offset: 10px; border-radius: 22px; }
 .card.flipped { transform: rotateY(180deg); }
-.card.dealing { animation: deal 420ms cubic-bezier(0.3, 1.2, 0.4, 1); }
+
+/* 發牌時的彈跳掛在外層，才不會蓋掉卡片自己的 rotateY */
+.scene.dealing { animation: deal 420ms cubic-bezier(0.3, 1.2, 0.4, 1); }
 @keyframes deal {
   0%   { transform: translateY(0) scale(1); }
   45%  { transform: translateY(-14px) scale(1.035); }
@@ -151,11 +153,17 @@ h1 {
 .face {
   position: absolute; inset: 0;
   backface-visibility: hidden; -webkit-backface-visibility: hidden;
+  transform-style: preserve-3d;
   border-radius: 22px; overflow: hidden;
+  /* iOS Safari 有時無視 backface-visibility，在翻面中點直接把背面關掉 */
+  transition: opacity 1ms linear 410ms;
 }
+.card.flipped .back        { opacity: 0; pointer-events: none; }
+.card:not(.flipped) .front { opacity: 0; pointer-events: none; }
 
 /* 牌背 */
 .back {
+  transform: translateZ(1px);
   background: radial-gradient(120% 90% at 50% 0%, #2d1c42 0%, #170e26 55%, #0f0819 100%);
   border: 1px solid var(--line);
   box-shadow: 0 24px 60px -18px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.07);
@@ -189,7 +197,7 @@ h1 {
 
 /* 牌面 */
 .front {
-  transform: rotateY(180deg);
+  transform: rotateY(180deg) translateZ(1px);
   background: linear-gradient(165deg,
     color-mix(in oklab, var(--accent) 13%, rgba(26,16,38,.86)) 0%,
     rgba(18,11,28,.9) 58%);
@@ -358,7 +366,7 @@ button:disabled { opacity: .45; cursor: default; }
   <div class="presence" id="presence"><span class="dot"></span><span id="presenceText">兩人同步中</span></div>
 </header>
 
-<div class="scene">
+<div class="scene" id="scene">
   <div class="card" id="card" tabindex="0" role="button" aria-label="抽一張卡">
     <div class="face back">
       <div class="back-frame"></div>
@@ -414,11 +422,11 @@ button:disabled { opacity: .45; cursor: default; }
     <span id="conjureLabel">Claude 出一張</span>
   </button>
 
-  <button class="tool" id="btnSend">
+  <button class="tool on" id="btnSend">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M5 12h14M13 6l6 6-6 6"/>
     </svg>
-    <span>交給 Claude 演</span>
+    <span id="sendLabel">複製給 Claude</span>
   </button>
 </div>
 
@@ -502,6 +510,7 @@ const DEFAULT_TONE = '#e0607a';
 /* ── 元素 ─────────────────────────────────────────── */
 const $ = (id) => document.getElementById(id);
 const card     = $('card');
+const scene    = $('scene');
 const btnDraw  = $('btnDraw');
 const btnReset = $('btnReset');
 const btnSpeak = $('btnSpeak');
@@ -592,8 +601,8 @@ function reveal(c, { broadcast = true } = {}) {
     setTimeout(() => { busy = false; }, 500);
   };
 
-  card.classList.add('dealing');
-  setTimeout(() => card.classList.remove('dealing'), 440);
+  scene.classList.add('dealing');
+  setTimeout(() => scene.classList.remove('dealing'), 440);
 
   if (wasFlipped) {
     card.classList.remove('flipped');
@@ -673,23 +682,57 @@ async function use(name) {
 
   try {
     canSend = (await room.canSendToClaudeSession()) === 'available';
-    if (canSend) btnSend.classList.add('on');
+    if (canSend) $('sendLabel').textContent = '交給 Claude 演';
   } catch (e) {}
 })();
 
-/* 交給 Claude 接著演 —— 必須在 click 裡同步呼叫 */
-btnSend.addEventListener('click', () => {
-  if (!room || !canSend || !current) return;
-  try {
-    room.sendToClaudeSession({
-      kind: '角色扮演卡',
-      card: current,
-      note: '這是我剛抽到的角色扮演卡。請照這張卡的設定開場，由你扮演卡片上指定的主導方，遵守卡片上的規則。'
-    });
-    toast('已送進你的 Claude');
-  } catch (e) {
-    toast('送不出去，再試一次');
+/* 卡片轉成可以直接貼進任何 Claude 對話的文字 */
+function asPrompt(c) {
+  return `【${c.name}】${c.badge}
+場景：${c.desc}
+主導：${c.lead}
+規則：${c.rule}
+
+照這張卡開場，你演卡片上寫的主導方，遵守卡片規則，直接進入角色，不用先問我準備好了沒。`;
+}
+
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(text);
   }
+  return new Promise((res, rej) => {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+    ok ? res() : rej(new Error('copy failed'));
+  });
+}
+
+/* 送進 Claude —— 能直送就直送，不能就複製，一定有一條路通 */
+btnSend.addEventListener('click', () => {
+  if (!current) return;
+
+  if (room && canSend) {
+    try {
+      room.sendToClaudeSession({
+        kind: '角色扮演卡',
+        card: current,
+        note: asPrompt(current)
+      });
+      toast('已送進你的 Claude');
+      return;
+    } catch (e) { /* 掉到複製 */ }
+  }
+
+  copyText(asPrompt(current))
+    .then(() => toast('卡片已複製，貼進 Claude 對話即可'))
+    .catch(() => toast('複製失敗，手動照著卡片打吧'));
 });
 
 /* 唸出來 */
